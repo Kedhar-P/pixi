@@ -1178,14 +1178,13 @@ async fn conda_pypi_override_correct_per_platform() {
     .unwrap();
     pixi.add("python==3.12").with_install(false).await.unwrap();
 
-    // Add pypi-options to the manifest
+    // Add pypi-options to the manifest (using toml_edit to avoid duplicate
+    // table if global config already added [pypi-options])
     let manifest = pixi.manifest_contents().unwrap();
-    let updated_manifest = format!(
-        "{}\n[pypi-options]\nindex-url = \"{}\"\n",
-        manifest,
-        pypi_index.index_url()
-    );
-    pixi.update_manifest(&updated_manifest).unwrap();
+    let mut doc = manifest.parse::<toml_edit::DocumentMut>().unwrap();
+    doc["pypi-options"]["index-url"] =
+        toml_edit::value(pypi_index.index_url().to_string());
+    pixi.update_manifest(&doc.to_string()).unwrap();
 
     // Add a conda package that is only available on linux
     pixi.add("boltons")

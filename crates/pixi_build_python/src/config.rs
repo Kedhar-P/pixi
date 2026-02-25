@@ -39,6 +39,10 @@ pub struct PythonBackendConfig {
     /// Only meaningful for packages with compiled extensions (non-noarch).
     #[serde(default)]
     pub abi3: Option<bool>,
+    /// Base URL for the PyPI-to-conda mapping API.
+    /// Defaults to `https://conda-mapping.prefix.dev/pypi-to-conda-v1`.
+    #[serde(default)]
+    pub pypi_mapping_base_url: Option<String>,
 }
 
 impl PythonBackendConfig {
@@ -51,6 +55,14 @@ impl PythonBackendConfig {
     /// Defaults to `true` (mapping disabled).
     pub fn ignore_pypi_mapping(&self) -> bool {
         self.ignore_pypi_mapping.unwrap_or(true)
+    }
+
+    /// The base URL for the PyPI-to-conda mapping API.
+    /// Defaults to `https://conda-mapping.prefix.dev/pypi-to-conda-v1`.
+    pub fn pypi_mapping_base_url(&self) -> &str {
+        self.pypi_mapping_base_url
+            .as_deref()
+            .unwrap_or("https://conda-mapping.prefix.dev/pypi-to-conda-v1")
     }
 
     /// Creates a new [`PythonBackendConfig`] with default values and
@@ -105,6 +117,10 @@ impl BackendConfig for PythonBackendConfig {
                 .ignore_pypi_mapping
                 .or(self.ignore_pypi_mapping),
             abi3: target_config.abi3.or(self.abi3),
+            pypi_mapping_base_url: target_config
+                .pypi_mapping_base_url
+                .clone()
+                .or_else(|| self.pypi_mapping_base_url.clone()),
         })
     }
 }
@@ -138,6 +154,7 @@ mod tests {
             ignore_pyproject_manifest: Some(true),
             ignore_pypi_mapping: Some(true),
             abi3: Some(true),
+            pypi_mapping_base_url: Some("https://base.example.com/mapping".to_string()),
         };
 
         let mut target_env = indexmap::IndexMap::new();
@@ -154,6 +171,7 @@ mod tests {
             ignore_pyproject_manifest: Some(false),
             ignore_pypi_mapping: Some(false),
             abi3: Some(false),
+            pypi_mapping_base_url: Some("https://target.example.com/mapping".to_string()),
         };
 
         let merged = base_config
@@ -191,6 +209,11 @@ mod tests {
         assert_eq!(merged.ignore_pypi_mapping, Some(false));
         // abi3 should use target value
         assert_eq!(merged.abi3, Some(false));
+        // pypi_mapping_base_url should use target value
+        assert_eq!(
+            merged.pypi_mapping_base_url,
+            Some("https://target.example.com/mapping".to_string())
+        );
     }
 
     #[test]
@@ -208,6 +231,7 @@ mod tests {
             ignore_pyproject_manifest: Some(true),
             ignore_pypi_mapping: Some(true),
             abi3: None,
+            pypi_mapping_base_url: Some("https://custom.example.com/mapping".to_string()),
         };
 
         let empty_target_config = PythonBackendConfig::default();
@@ -224,6 +248,54 @@ mod tests {
         assert_eq!(merged.compilers, None);
         assert_eq!(merged.ignore_pyproject_manifest, Some(true));
         assert_eq!(merged.ignore_pypi_mapping, Some(true));
+        assert_eq!(
+            merged.pypi_mapping_base_url,
+            Some("https://custom.example.com/mapping".to_string())
+        );
+    }
+
+    #[test]
+    fn test_merge_abi3_behavior() {
+        // Target overrides base
+        let base = PythonBackendConfig {
+            abi3: Some(true),
+            ..Default::default()
+        };
+        let target = PythonBackendConfig {
+            abi3: Some(false),
+            ..Default::default()
+        };
+        let merged = base.merge_with_target_config(&target).unwrap();
+        assert_eq!(merged.abi3, Some(false));
+
+        // Target None keeps base
+        let target_none = PythonBackendConfig {
+            abi3: None,
+            ..Default::default()
+        };
+        let merged = base.merge_with_target_config(&target_none).unwrap();
+        assert_eq!(merged.abi3, Some(true));
+
+        // Both None stays None
+        let base_none = PythonBackendConfig::default();
+        let merged = base_none.merge_with_target_config(&target_none).unwrap();
+        assert_eq!(merged.abi3, None);
+    }
+
+    #[test]
+    fn test_deserialize_abi3_field() {
+        let json_data = json!({"abi3": true});
+        let config: PythonBackendConfig = serde_json::from_value(json_data).unwrap();
+        assert_eq!(config.abi3, Some(true));
+
+        let json_data = json!({"abi3": false});
+        let config: PythonBackendConfig = serde_json::from_value(json_data).unwrap();
+        assert_eq!(config.abi3, Some(false));
+
+        // Not specified should be None
+        let json_data = json!({});
+        let config: PythonBackendConfig = serde_json::from_value(json_data).unwrap();
+        assert_eq!(config.abi3, None);
     }
 
     #[test]
@@ -324,5 +396,26 @@ mod tests {
 
         // Target value should override base value
         assert_eq!(merged.noarch, Some(false));
+    }
+
+    #[test]
+    fn test_deserialize_pypi_mapping_base_url() {
+        let json_data = json!({
+            "pypi-mapping-base-url": "https://custom.example.com/mapping"
+        });
+        let config: PythonBackendConfig = serde_json::from_value(json_data).unwrap();
+        assert_eq!(
+            config.pypi_mapping_base_url(),
+            "https://custom.example.com/mapping"
+        );
+    }
+
+    #[test]
+    fn test_pypi_mapping_base_url_default() {
+        let config = PythonBackendConfig::default();
+        assert_eq!(
+            config.pypi_mapping_base_url(),
+            "https://conda-mapping.prefix.dev/pypi-to-conda-v1"
+        );
     }
 }

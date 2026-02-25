@@ -262,14 +262,22 @@ impl GenerateRecipe for PythonGenerator {
         // Map PyPI dependencies from pyproject.toml to conda dependencies
         if !config.ignore_pypi_mapping() {
             if let Some(pypi_deps) = pyproject_metadata_provider.project_dependencies()? {
-                let mapped_deps = map_requirements_with_channels(
+                let (mapped_deps, had_fetch_errors) = map_requirements_with_channels(
                     pypi_deps,
                     &channels,
                     &cache_dir,
                     "project",
                     mapping_platform,
+                    config.pypi_mapping_base_url(),
                 )
                 .await;
+
+                if had_fetch_errors && mapped_deps.is_empty() {
+                    tracing::warn!(
+                        "PyPI-to-conda mapping failed for project dependencies. \
+                        Check your pypi-mapping-base-url configuration."
+                    );
+                }
 
                 let skip_packages: HashSet<pixi_build_types::SourcePackageName> =
                     model_dependencies
@@ -287,14 +295,22 @@ impl GenerateRecipe for PythonGenerator {
 
             // Map build-system.requires from pyproject.toml to conda host dependencies
             if let Some(build_system_deps) = pyproject_metadata_provider.build_system_requires()? {
-                let mapped_deps = map_requirements_with_channels(
+                let (mapped_deps, had_fetch_errors) = map_requirements_with_channels(
                     build_system_deps,
                     &channels,
                     &cache_dir,
                     "build-system",
                     mapping_platform,
+                    config.pypi_mapping_base_url(),
                 )
                 .await;
+
+                if had_fetch_errors && mapped_deps.is_empty() {
+                    tracing::warn!(
+                        "PyPI-to-conda mapping failed for build-system dependencies. \
+                        Check your pypi-mapping-base-url configuration."
+                    );
+                }
 
                 let skip_packages: HashSet<pixi_build_types::SourcePackageName> =
                     model_dependencies
